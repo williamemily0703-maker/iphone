@@ -9,45 +9,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  // === THAY ĐỔI Ở ĐÂY: Chỉnh sửa vị trí và kích thước popup ===
+  // === THAY ĐỔI Ở ĐÂY: Dùng chrome.tabs.create thay vì chrome.windows.create cho Mobile ===
   if (request.action === "openTranslatePopup") {
     const openerTabId = sender?.tab?.id;
     const popupUrl = "https://translate.google.com/?sl=en&tl=vi&op=translate";
 
-    // Lấy thông tin màn hình để định vị popup
-    chrome.system.display.getInfo((displays) => {
-      const screen = displays[0].workArea; // workArea để tránh các thanh taskbar
-      const popupWidth = 400;
-      const popupHeight = 350;
-
-      chrome.windows.create({
-          url: popupUrl,
-          type: "popup",
-          width: popupWidth,
-          height: popupHeight,
-          // Đặt vị trí ở góc dưới cùng bên phải
-          left: Math.round(screen.width - popupWidth),
-          top: Math.round(screen.height - popupHeight),
-          focused: true
-        },
-        (win) => {
-          if (chrome.runtime.lastError) {
-            sendResponse({ status: "error", message: chrome.runtime.lastError.message });
-            return;
-          }
-          chrome.tabs.query({ windowId: win.id }, (tabs) => {
-            const translateTab = tabs && tabs[0];
-            if (translateTab && openerTabId) {
-              translateMap.set(translateTab.id, openerTabId);
-              sendResponse({ status: "opened", tabId: translateTab.id });
-            } else {
-              sendResponse({ status: "opened" });
-            }
-          });
-        }
-      );
+    chrome.tabs.create({ url: popupUrl, active: true }, (tab) => {
+      if (chrome.runtime.lastError) {
+        sendResponse({ status: "error", message: chrome.runtime.lastError.message });
+        return;
+      }
+      if (tab && openerTabId) {
+        translateMap.set(tab.id, openerTabId);
+        sendResponse({ status: "opened", tabId: tab.id });
+      } else {
+        sendResponse({ status: "opened" });
+      }
     });
-    return true; // Giữ message channel mở cho tác vụ bất đồng bộ
+    return true; 
   }
 
   if (request.action === "transcriptFromTranslate") {
