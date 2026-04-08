@@ -6,10 +6,11 @@ let feedbackAudio = null;
 let mediaRecorder;
 let audioChunks = [];
 
-// === THÊM MỚI: Biến quản lý đọc lặp ===
+// Biến quản lý đọc lặp và bôi đen (Đã tối ưu cho iOS/Mobile)
 let repeatCounter = 0;
 const maxRepeats = 10; // Đọc 10 lần
-let textToSpeakGlobal = ""; 
+let textToSpeakGlobal = "";
+let currentSelectedText = "";
 
 (function() {
     'use strict';
@@ -24,7 +25,7 @@ let textToSpeakGlobal = "";
 function initializeVoices() {
     const voices = speechSynthesis.getVoices();
     // Ưu tiên tìm giọng Ava (Enhanced) hoặc Ava (Premium) trên hệ sinh thái Apple
-    germanTTSVoice = voices.find(v => v.name.includes("Ava (Enhanced)")) 
+    germanTTSVoice = voices.find(v => v.name.includes("Ava (Enhanced)"))
                   || voices.find(v => v.name.includes("Ava (Premium)"))
                   || voices.find(v => v.name.includes("Ava"))
                   || voices.find(v => v.lang === "en-US");
@@ -58,13 +59,21 @@ function createWidget() {
 }
 
 function addEventListeners() {
-    document.addEventListener('mouseup', handleMouseUp);
+    // Lắng nghe cả chuột (PC) và cảm ứng (Mobile)
+    document.addEventListener('mouseup', handleSelectionEnd);
+    document.addEventListener('touchend', handleSelectionEnd);
+
+    // Trên iOS, cần theo dõi sự kiện thay đổi vùng chọn riêng biệt
+    document.addEventListener('selectionchange', () => {
+        currentSelectedText = window.getSelection().toString().trim();
+    });
+
     widget.querySelector('#extension-record-btn').addEventListener('click', handleRecordClick);
     widget.querySelector('#extension-highlight-btn').addEventListener('click', handleHighlightClick);
     chrome.runtime.onMessage.addListener(handlePopupCommands);
 }
 
-function handleMouseUp(event) {
+function handleSelectionEnd(event) {
     if (feedbackAudio && !feedbackAudio.paused) {
         feedbackAudio.pause();
         feedbackAudio.currentTime = 0;
@@ -74,19 +83,15 @@ function handleMouseUp(event) {
 
     if (repeatCounter > 0 && repeatCounter < maxRepeats) {
         speechSynthesis.cancel();
-        repeatCounter = maxRepeats; 
+        repeatCounter = maxRepeats;
     }
-    
+
     widget.style.display = 'none';
 
-    setTimeout(() => {
-        const selection = window.getSelection();
-        const selectedText = selection.toString().trim();
-        
-        if (selectedText.length > 0) {
-            startRepeatingSpeak(selectedText);
-        } 
-    }, 10);
+    // Gọi lệnh đọc NGAY LẬP TỨC để qua mặt bảo mật chặn tự động phát âm thanh của Apple
+    if (currentSelectedText.length > 0) {
+        startRepeatingSpeak(currentSelectedText);
+    }
 }
 
 function handleHighlightClick(event) {
@@ -94,13 +99,14 @@ function handleHighlightClick(event) {
     document.execCommand('hiliteColor', false, '#ffff99');
     window.getSelection().removeAllRanges();
     widget.style.display = 'none';
+    currentSelectedText = ""; // Reset sau khi highlight
 }
 
 function handleRecordClick(event) {
     event.stopPropagation();
     const text = widget.dataset.originalText || '';
     if (!text) {
-        alert("Hãy bôi đen một câu tiếng Đức trước đã.");
+        alert("Hãy bôi đen một câu tiếng Anh trước đã.");
         return;
     }
     startRecording(text);
@@ -122,7 +128,7 @@ function handlePopupCommands(request, sender, sendResponse) {
 function startRepeatingSpeak(text) {
     textToSpeakGlobal = text;
     repeatCounter = 0;
-    speechSynthesis.cancel(); 
+    speechSynthesis.cancel();
     triggerSpeakLoop();
 }
 
@@ -132,13 +138,13 @@ function triggerSpeakLoop() {
         const utterance = new SpeechSynthesisUtterance(textToSpeakGlobal);
         utterance.lang = 'en-US';
         if (germanTTSVoice) utterance.voice = germanTTSVoice;
-        
+
         utterance.onend = triggerSpeakLoop;
-        
+
         utterance.onerror = (e) => {
             console.error("Lỗi SpeechSynthesis:", e);
-            repeatCounter = maxRepeats; 
-            checkSelectionAndShowWidget(); 
+            repeatCounter = maxRepeats;
+            checkSelectionAndShowWidget();
         };
 
         speechSynthesis.speak(utterance);
@@ -150,27 +156,27 @@ function triggerSpeakLoop() {
 }
 
 function checkSelectionAndShowWidget() {
-    const currentSelection = window.getSelection().toString().trim();
-    if (currentSelection === textToSpeakGlobal) {
+    // Dùng biến currentSelectedText thay vì query lại getSelection để tránh lỗi mất focus trên iOS
+    if (currentSelectedText === textToSpeakGlobal && currentSelectedText.length > 0) {
         showWidgetAfterSpeaking();
     }
 }
 
 function showWidgetAfterSpeaking() {
     const selection = window.getSelection();
-    if (selection.rangeCount === 0) return; 
+    if (selection.rangeCount === 0) return;
 
     const range = selection.getRangeAt(0);
     const rect = range.getBoundingClientRect();
-    
-    widget.dataset.originalText = textToSpeakGlobal; 
-    
+
+    widget.dataset.originalText = textToSpeakGlobal;
+
     Object.assign(widget.style, {
         left: `${window.scrollX + rect.left}px`,
         top: `${window.scrollY + rect.bottom + 5}px`,
         display: 'block'
     });
-    
+
     widget.querySelector('#extension-score-display').innerHTML = '';
     widget.querySelector('#extension-hint').textContent = '';
 }
@@ -184,7 +190,7 @@ async function startRecording(originalText) {
 
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        
+
         audioChunks = [];
         mediaRecorder = new MediaRecorder(stream);
 
@@ -200,7 +206,7 @@ async function startRecording(originalText) {
             audioPlayer.controls = true;
             audioPlayer.style.width = '100%';
             audioPlayer.style.marginTop = '8px';
-            
+
             widget.querySelector('#extension-score-display').appendChild(audioPlayer);
             stream.getTracks().forEach(track => track.stop());
         };
@@ -210,8 +216,8 @@ async function startRecording(originalText) {
         const recordBtn = widget.querySelector('#extension-record-btn');
         const hint = widget.querySelector('#extension-hint');
         recordBtn.textContent = '⏳';
-        hint.textContent = 'Đang ghi âm... Bấm mic trong popup và nói...';
-        
+        hint.textContent = 'Đang ghi âm... Bấm mic trong tab mới và nói...';
+
         const oneTimeHandler = (request, sender, sendResponse) => {
             if (request.action === "transcriptFromTranslate") {
                 if (mediaRecorder && mediaRecorder.state === "recording") {
@@ -224,7 +230,7 @@ async function startRecording(originalText) {
                 } else {
                     alert("Không nhận được văn bản từ Google Dịch.");
                 }
-                
+
                 recordBtn.textContent = '🎤';
                 hint.textContent = '';
                 chrome.runtime.onMessage.removeListener(oneTimeHandler);
@@ -238,7 +244,7 @@ async function startRecording(originalText) {
 
     } catch (err) {
         console.error("Lỗi khi truy cập micro:", err);
-        alert("Không thể truy cập micro. Vui lòng cấp quyền sử dụng micro cho trang web này.");
+        alert("Không thể truy cập micro. Vui lòng cấp quyền sử dụng micro cho trang web này trong Cài đặt iOS.");
     }
 }
 
@@ -256,7 +262,7 @@ function scoreAnswer(userAnswer, modelAnswer) {
     }, {});
 
     let correctWordCount = 0;
-    
+
     const resultHTML = modelWords.map(word => {
         if (userWordFreq[word] && userWordFreq[word] > 0) {
             correctWordCount++;
@@ -276,7 +282,7 @@ function scoreAnswer(userAnswer, modelAnswer) {
         ${resultHTML}<br>
         <i>Bạn nói: ${userAnswer}</i>
     `;
-    
+
     widget.querySelector('#extension-score-display').prepend(scoreDiv);
 
     const soundFile = roundedScore === 100 ? 'correct.mp3' : 'wrong.mp3';
